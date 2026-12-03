@@ -1076,8 +1076,8 @@ An empty or relative `socketPath` or `AWS_CREDENTIAL_DAEMON_SOCKET` counts as un
 
 ### Sample Files
 
-`credential_daemon` is read from the config file only. A profile that sets it doesn't use its other credential
-settings.
+`credential_daemon` is read from the config and credentials files like other profile settings; when both files
+set it for a profile, the credentials file wins. A profile that sets it doesn't use its other credential settings.
 
 #### `~/.aws/config`
 

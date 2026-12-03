@@ -408,18 +408,39 @@ describe("fromIni with the credential daemon", () => {
     expect(daemonRequests).toEqual([]);
   });
 
-  it("ignores credential_daemon in the credentials file", async () => {
+  it("gives INVALID_CONFIG for an empty credential_daemon in the credentials file", async () => {
     await startDaemon();
     setIniProfileData({ dev: { region: "us-west-2" } });
     externalDataInterceptor.interceptFile(
       credentialsFilepath,
-      "[dev]\ncredential_daemon = dev\naws_access_key_id = CREDS_FILE_KEY\naws_secret_access_key = CREDS_FILE_SECRET\n"
+      "[dev]\ncredential_daemon =\naws_access_key_id = AKID\naws_secret_access_key = SECRET\n"
     );
-    expect(await fromIni()()).toMatchObject({
-      accessKeyId: "CREDS_FILE_KEY",
-      secretAccessKey: "CREDS_FILE_SECRET",
+    await expect(fromIni()()).rejects.toMatchObject({
+      code: "INVALID_CONFIG",
+      tryNextLink: false,
+      message: expect.stringContaining("credential_daemon"),
     });
     expect(daemonRequests).toEqual([]);
+  });
+
+  it("gets credentials from the daemon for credential_daemon in the credentials file", async () => {
+    await startDaemon();
+    setIniProfileData({ dev: { region: "us-west-2" } });
+    externalDataInterceptor.interceptFile(credentialsFilepath, "[dev]\ncredential_daemon = dev\n");
+    expect(await fromIni()()).toMatchObject({ accessKeyId: "DAEMON_ACCESS_KEY" });
+    expect(daemonRequests).toEqual([
+      `{"jsonrpc":"2.0","id":1,"method":"credential/get","params":{"credential":"dev"}}\n`,
+    ]);
+  });
+
+  it("uses the credentials file's credential_daemon when both files set it", async () => {
+    await startDaemon();
+    setIniProfileData({ dev: { credential_daemon: "from-config" } });
+    externalDataInterceptor.interceptFile(credentialsFilepath, "[dev]\ncredential_daemon = from-creds\n");
+    expect(await fromIni()()).toMatchObject({ accessKeyId: "DAEMON_ACCESS_KEY" });
+    expect(daemonRequests).toEqual([
+      `{"jsonrpc":"2.0","id":1,"method":"credential/get","params":{"credential":"from-creds"}}\n`,
+    ]);
   });
 
   it("reauth-required-sso: sends account_id and role_name and exposes REAUTH_REQUIRED", async () => {

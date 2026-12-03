@@ -50,6 +50,12 @@ describe(fromCredentialDaemonProfile.name, () => {
     );
   });
 
+  it("reads credential_daemon from the credentials file", async () => {
+    await provider("", "[dev]\ncredential_daemon = dev\n", { profile: "dev" })();
+
+    expect(fromCredentialDaemon).toHaveBeenCalledWith(expect.objectContaining({ credential: "dev" }));
+  });
+
   it("sends the SSO account and role of an SSO profile", async () => {
     await provider(
       "[profile dev]\nsso_session = corp\nsso_account_id = 111122223333\nsso_role_name = Admin\n" +
@@ -74,7 +80,6 @@ describe(fromCredentialDaemonProfile.name, () => {
 
   it.each([
     ["has no credential_daemon", "[profile dev]\naws_access_key_id = AKID\naws_secret_access_key = SECRET\n", ""],
-    ["has credential_daemon only in the credentials file", "", "[dev]\ncredential_daemon = dev\n"],
     [
       "is an SSO profile with neither sso_account_id nor sso_role_name",
       "[profile dev]\nsso_session = corp\ncredential_daemon = corp\n[sso-session corp]\n" +

@@ -43,7 +43,7 @@ describe(loadProfiles.name, () => {
     expect(await load("[profile dev]\ncredential_daemon = dev\n", "")).toEqual({ dev: { credential_daemon: "dev" } });
   });
 
-  it("ignores credential_daemon that is only in the credentials file", async () => {
+  it("takes credential_daemon that is only in the credentials file", async () => {
     expect(
       await load(
         "[profile dev]\nregion = us-west-2\n",
@@ -51,16 +51,32 @@ describe(loadProfiles.name, () => {
           "[other]\ncredential_daemon = other\n"
       )
     ).toEqual({
-      dev: { region: "us-west-2", aws_access_key_id: "AKID", aws_secret_access_key: "SECRET" },
-      other: {},
+      dev: {
+        region: "us-west-2",
+        credential_daemon: "dev",
+        aws_access_key_id: "AKID",
+        aws_secret_access_key: "SECRET",
+      },
+      other: { credential_daemon: "other" },
     });
   });
 
-  it("keeps the config file's credential_daemon over the credentials file's", async () => {
+  it("takes the credentials file's credential_daemon over the config file's", async () => {
     expect(
       await load("[profile dev]\ncredential_daemon = from-config\n", "[dev]\ncredential_daemon = from-creds\n")
     ).toEqual({
-      dev: { credential_daemon: "from-config" },
+      dev: { credential_daemon: "from-creds" },
+    });
+  });
+
+  it("takes the credentials file's credential_daemon over an empty one in the config file", async () => {
+    expect(
+      await load(
+        "[profile dev]\ncredential_daemon =\naws_access_key_id = AKID\naws_secret_access_key = SECRET\n",
+        "[dev]\ncredential_daemon = from-creds\n"
+      )
+    ).toEqual({
+      dev: { credential_daemon: "from-creds", aws_access_key_id: "AKID", aws_secret_access_key: "SECRET" },
     });
   });
 
@@ -68,10 +84,33 @@ describe(loadProfiles.name, () => {
     expect(
       await load(
         "[profile dev]\ncredential_daemon =\naws_access_key_id = AKID\naws_secret_access_key = SECRET\n",
-        "[dev]\ncredential_daemon = from-creds\n"
+        "[dev]\nregion = us-west-2\n"
       )
     ).toEqual({
-      dev: { credential_daemon: "", aws_access_key_id: "AKID", aws_secret_access_key: "SECRET" },
+      dev: { credential_daemon: "", aws_access_key_id: "AKID", aws_secret_access_key: "SECRET", region: "us-west-2" },
+    });
+  });
+
+  it("gives an empty credential_daemon in the credentials file as an empty string", async () => {
+    expect(
+      await load(
+        "[profile dev]\nregion = us-west-2\n",
+        "[dev]\ncredential_daemon =\naws_access_key_id = AKID\naws_secret_access_key = SECRET\n"
+      )
+    ).toEqual({
+      dev: { credential_daemon: "", aws_access_key_id: "AKID", aws_secret_access_key: "SECRET", region: "us-west-2" },
+    });
+  });
+
+  it("takes an empty credential_daemon in the credentials file over the config file's", async () => {
+    expect(await load("[profile dev]\ncredential_daemon = from-config\n", "[dev]\ncredential_daemon =\n")).toEqual({
+      dev: { credential_daemon: "" },
+    });
+  });
+
+  it("takes a credential_daemon value over an empty one in the same credentials file section", async () => {
+    expect(await load("", "[dev]\ncredential_daemon =\ncredential_daemon = dev\n")).toEqual({
+      dev: { credential_daemon: "dev" },
     });
   });
 
@@ -97,7 +136,7 @@ describe(loadProfiles.name, () => {
     const first = await loadProfiles({ configFilepath, filepath, ignoreCache: true });
     first.dev.region = "changed";
     const second = await loadProfiles({ configFilepath, filepath });
-    expect(second).toEqual({ dev: { region: "us-west-2" } });
+    expect(second).toEqual({ dev: { region: "us-west-2", credential_daemon: "x" } });
   });
 
   it("works when the files do not exist", async () => {

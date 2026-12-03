@@ -1,11 +1,13 @@
 import {
   getProfileName,
   getSSOTokenFromFile,
-  loadSharedConfigFiles,
   loadSsoSessionData,
   parseKnownFiles,
   TokenProviderError,
 } from "@smithy/core/config";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test as it, vi } from "vitest";
 
 import { EXPIRE_WINDOW_MS, REFRESH_MESSAGE } from "./constants";
@@ -19,7 +21,6 @@ vi.mock("@smithy/core/config", async (importActual) => ({
   ...(await importActual<any>()),
   getProfileName: vi.fn(),
   getSSOTokenFromFile: vi.fn(),
-  loadSharedConfigFiles: vi.fn(),
   loadSsoSessionData: vi.fn(),
   parseKnownFiles: vi.fn(),
 }));
@@ -109,37 +110,46 @@ describe(fromSso.name, () => {
         sso_role_name: "Admin",
       };
 
+      const expectedDaemonError =
+        `Profile '${mockProfileName}' gets its SSO session from the credential daemon (credential_daemon), ` +
+        `so it has no sso_session for bearer-token authentication. Services that use bearer tokens need an ` +
+        `SSO session stored in the shared config and SSO token cache files.`;
+
       it("treats a credential_daemon from the config file as no sso_session", async () => {
         vi.mocked(parseKnownFiles as any).mockReturnValue({ [mockProfileName]: daemonSsoProfile });
-        vi.mocked(loadSharedConfigFiles).mockResolvedValue({
-          configFile: { [mockProfileName]: daemonSsoProfile },
-          credentialsFile: {},
-        });
         const error = await fromSso(mockInit)().catch((e) => e);
         expect(error).toBeInstanceOf(TokenProviderError);
         expect(error.tryNextLink).toBe(true);
-        expect(error.message).toBe(
-          `Profile '${mockProfileName}' gets its SSO session from the credential daemon (credential_daemon), ` +
-            `so it has no sso_session for bearer-token authentication. Services that use bearer tokens need an ` +
-            `SSO session stored in the shared config and SSO token cache files.`
-        );
-        expect(loadSharedConfigFiles).toHaveBeenCalledWith(mockInit);
+        expect(error.message).toBe(expectedDaemonError);
         expect(loadSsoSessionData).not.toHaveBeenCalled();
         expect(getSSOTokenFromFile).not.toHaveBeenCalled();
       });
 
-      it("uses the normal flow when credential_daemon comes only from the credentials file", async () => {
-        vi.mocked(parseKnownFiles as any).mockReturnValue({ [mockProfileName]: daemonSsoProfile });
-        vi.mocked(loadSharedConfigFiles).mockResolvedValue({
-          configFile: { [mockProfileName]: mockSsoProfile },
-          credentialsFile: { [mockProfileName]: { credential_daemon: "dev" } },
-        });
-        const expiresAt = new Date(mockDateNow + EXPIRE_WINDOW_MS + 1000).toISOString();
-        vi.mocked(getSSOTokenFromFile).mockResolvedValueOnce({ ...mockSsoToken, expiresAt });
-        await expect(fromSso(mockInit)()).resolves.toStrictEqual({
-          token: mockSsoToken.accessToken,
-          expiration: new Date(expiresAt),
-        });
+      it("treats a credential_daemon only in the credentials file as no sso_session", async () => {
+        const { parseKnownFiles: realParseKnownFiles } = await vi.importActual<any>("@smithy/core/config");
+        vi.mocked(parseKnownFiles).mockImplementation(realParseKnownFiles);
+        const dir = mkdtempSync(join(tmpdir(), "sso-daemon-"));
+        try {
+          const configFilepath = join(dir, "config");
+          const filepath = join(dir, "credentials");
+          writeFileSync(
+            configFilepath,
+            `[profile ${mockProfileName}]\nsso_session = ${mockSsoSessionName}\n` +
+              "sso_account_id = 123456789012\nsso_role_name = Admin\n"
+          );
+          writeFileSync(filepath, `[${mockProfileName}]\ncredential_daemon = dev\n`);
+          vi.stubEnv("AWS_CONFIG_FILE", configFilepath);
+          vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", filepath);
+          const error = await fromSso(mockInit)().catch((e) => e);
+          expect(error).toBeInstanceOf(TokenProviderError);
+          expect(error.tryNextLink).toBe(true);
+          expect(error.message).toBe(expectedDaemonError);
+          expect(loadSsoSessionData).not.toHaveBeenCalled();
+          expect(getSSOTokenFromFile).not.toHaveBeenCalled();
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(dir, { recursive: true, force: true });
+        }
       });
 
       it.each([
@@ -148,17 +158,12 @@ describe(fromSso.name, () => {
       ])("uses the normal flow without %s", async (_, overrides) => {
         const profile = { ...daemonSsoProfile, ...overrides };
         vi.mocked(parseKnownFiles as any).mockReturnValue({ [mockProfileName]: profile });
-        vi.mocked(loadSharedConfigFiles).mockResolvedValue({
-          configFile: { [mockProfileName]: profile },
-          credentialsFile: {},
-        });
         const expiresAt = new Date(mockDateNow + EXPIRE_WINDOW_MS + 1000).toISOString();
         vi.mocked(getSSOTokenFromFile).mockResolvedValueOnce({ ...mockSsoToken, expiresAt });
         await expect(fromSso(mockInit)()).resolves.toStrictEqual({
           token: mockSsoToken.accessToken,
           expiration: new Date(expiresAt),
         });
-        expect(loadSharedConfigFiles).not.toHaveBeenCalled();
       });
     });
 

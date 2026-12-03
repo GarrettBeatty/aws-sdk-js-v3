@@ -57,6 +57,26 @@ describe(findEmptyDaemonCredentialProfiles.name, () => {
     ).toEqual(new Set(["after-subsection", "indented-after-subsection"]));
   });
 
+  it("finds profiles with an empty credential_daemon in the credentials file", () => {
+    expect(
+      findEmptyDaemonCredentialProfiles(
+        [
+          "[default]",
+          "credential_daemon =",
+          "[dev]",
+          "credential_daemon = ; a comment",
+          "[set]",
+          "credential_daemon = set",
+          "[profile prefixed]",
+          "credential_daemon =",
+          "[]",
+          "credential_daemon =",
+        ].join("\n"),
+        "credentials"
+      )
+    ).toEqual(new Set(["default", "dev"]));
+  });
+
   it("finds nothing in a file the ini parser rejects", () => {
     expect(findEmptyDaemonCredentialProfiles("[profile a]\ncredential_daemon =\n[profile __proto__]\n")).toEqual(
       new Set()
@@ -65,22 +85,28 @@ describe(findEmptyDaemonCredentialProfiles.name, () => {
 });
 
 describe(loadEmptyDaemonCredentialProfiles.name, () => {
-  it("reads the config file", async () => {
+  it("reads the config and credentials files", async () => {
     const dir = mkdtempSync(join(tmpdir(), "daemon-empty-"));
     try {
       const configFilepath = join(dir, "config");
+      const filepath = join(dir, "credentials");
       writeFileSync(configFilepath, "[profile dev]\ncredential_daemon =\n");
-      await expect(loadEmptyDaemonCredentialProfiles({ configFilepath, ignoreCache: true })).resolves.toEqual(
-        new Set(["dev"])
+      writeFileSync(filepath, "[creds]\ncredential_daemon =\n");
+      await expect(loadEmptyDaemonCredentialProfiles({ configFilepath, filepath, ignoreCache: true })).resolves.toEqual(
+        { configFile: new Set(["dev"]), credentialsFile: new Set(["creds"]) }
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("finds nothing when the config file does not exist", async () => {
+  it("finds nothing when the files do not exist", async () => {
     await expect(
-      loadEmptyDaemonCredentialProfiles({ configFilepath: join(tmpdir(), "missing-config"), ignoreCache: true })
-    ).resolves.toEqual(new Set());
+      loadEmptyDaemonCredentialProfiles({
+        configFilepath: join(tmpdir(), "missing-config"),
+        filepath: join(tmpdir(), "missing-credentials"),
+        ignoreCache: true,
+      })
+    ).resolves.toEqual({ configFile: new Set(), credentialsFile: new Set() });
   });
 });
